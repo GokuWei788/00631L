@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>股票收益追蹤器</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+window._firebaseModules = { initializeApp, getDatabase, ref, set, onValue };
+window.dispatchEvent(new Event('firebase-ready'));
+</script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f0f2f8; color: #1a1a2e; min-height: 100vh; }
+
+/* Layout */
+.app { display: grid; grid-template-columns: 340px 1fr; min-height: 100vh; }
+.sidebar { background: white; border-right: 1px solid #e8eaf0; padding: 24px 20px; overflow-y: auto; }
+.main { padding: 24px; overflow-y: auto; }
+
+/* Sidebar */
+.logo { font-size: 1.1rem; font-weight: 800; color: #4f6ef7; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+.sync-badge { font-size: .72rem; padding: 2px 8px; border-radius: 10px; font-weight: 600; }
+.sync-on  { background: #e8fff2; color: #2e9e5b; }
+.sync-off { background: #fff3e0; color: #e87a00; }
+.section-title { font-size: .7rem; font-weight: 700; color: #aaa; text-transform: uppercase; letter-spacing: .08em; margin: 20px 0 10px; }
+
+.stock-bar { display: flex; gap: 8px; margin-bottom: 8px; }
+.stock-bar input { flex: 1; padding: 8px 12px; border: 1.5px solid #e0e3ef; border-radius: 8px; font-size: .88rem; }
+.stock-bar input:focus { outline: none; border-color: #4f6ef7; }
+.stock-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.chip { padding: 4px 12px; border-radius: 20px; font-size: .82rem; cursor: pointer; border: 1.5px solid #e0e3ef; background: white; color: #555; transition: all .15s; }
+.chip.active { background: #4f6ef7; color: white; border-color: #4f6ef7; }
+.chip .del { margin-left: 6px; opacity: .6; font-size: .75rem; }
+
+.input-group { margin-bottom: 12px; }
+.input-group label { display: block; font-size: .78rem; color: #888; margin-bottom: 4px; font-weight: 600; }
+.input-group input, .input-group select { width: 100%; padding: 8px 12px; border: 1.5px solid #e0e3ef; border-radius: 8px; font-size: .88rem; background: white; }
+.input-group input:focus, .input-group select:focus { outline: none; border-color: #4f6ef7; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.btn { width: 100%; padding: 10px; border-radius: 8px; border: none; font-size: .88rem; font-weight: 600; cursor: pointer; transition: all .15s; }
+.btn-primary { background: #4f6ef7; color: white; }
+.btn-primary:hover { background: #3a58e0; }
+.btn-secondary { background: #f0f2ff; color: #4f6ef7; margin-top: 6px; }
+.btn-secondary:hover { background: #e0e4ff; }
+.btn-danger { background: #fff0f0; color: #e84040; margin-top: 6px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.txn-list { max-height: 200px; overflow-y: auto; }
+.txn-item { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 8px; margin-bottom: 4px; background: #f8f9fc; font-size: .82rem; }
+.txn-item .del-btn { cursor: pointer; color: #ccc; font-size: 1rem; line-height: 1; }
+.txn-item .del-btn:hover { color: #e84040; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .75rem; font-weight: 700; }
+.tag-buy  { background: #fff0f0; color: #e84040; }
+.tag-sell { background: #f0fff5; color: #2e9e5b; }
+
+/* Main */
+.page-title { font-size: 1.3rem; font-weight: 800; margin-bottom: 6px; }
+.page-sub   { font-size: .85rem; color: #888; margin-bottom: 24px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+.stat-card { background: white; border-radius: 12px; padding: 16px 18px; box-shadow: 0 1px 6px rgba(0,0,0,.05); }
+.stat-card label { font-size: .72rem; color: #aaa; font-weight: 600; text-transform: uppercase; display: block; margin-bottom: 4px; }
+.stat-card .val { font-size: 1.3rem; font-weight: 800; }
+.pos { color: #e84040; } .neg { color: #2e9e5b; } .neutral { color: #1a1a2e; }
+
+.tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.tab { padding: 8px 18px; border-radius: 8px; border: 1.5px solid #e0e3ef; background: white; font-size: .88rem; cursor: pointer; color: #555; }
+.tab.active { background: #f0f2ff; border-color: #4f6ef7; color: #4f6ef7; font-weight: 700; }
+.panel { display: none; } .panel.active { display: block; }
+
+.chart-card { background: white; border-radius: 14px; padding: 24px; box-shadow: 0 1px 6px rgba(0,0,0,.05); }
+.legend { display: flex; gap: 16px; margin-bottom: 14px; font-size: .82rem; color: #666; align-items: center; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+
+table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+th { background: #f8f9fc; padding: 10px 12px; text-align: left; color: #999; font-weight: 700; font-size: .75rem; text-transform: uppercase; border-bottom: 2px solid #eee; white-space: nowrap; }
+td { padding: 10px 12px; border-bottom: 1px solid #f3f3f3; vertical-align: middle; }
+tr:last-child td { border-bottom: none; }
+tr:hover td { background: #fafbff; }
+
+.empty { text-align: center; padding: 60px 20px; color: #bbb; }
+.empty .icon { font-size: 3rem; margin-bottom: 12px; }
+
+/* Toast */
+.toast { position: fixed; bottom: 24px; right: 24px; background: #1a1a2e; color: white; padding: 12px 20px; border-radius: 10px; font-size: .88rem; opacity: 0; transform: translateY(10px); transition: all .3s; pointer-events: none; z-index: 999; }
+.toast.show { opacity: 1; transform: translateY(0); }
+
+/* Firebase setup modal */
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 100; }
+.modal { background: white; border-radius: 20px; padding: 36px; max-width: 520px; width: 90%; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+.modal h2 { font-size: 1.2rem; font-weight: 800; margin-bottom: 8px; }
+.modal p  { font-size: .88rem; color: #666; margin-bottom: 20px; line-height: 1.6; }
+.modal .step { display: flex; gap: 12px; margin-bottom: 16px; font-size: .88rem; color: #444; }
+.modal .step .num { width: 24px; height: 24px; border-radius: 50%; background: #4f6ef7; color: white; font-weight: 700; font-size: .78rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+.modal .step a { color: #4f6ef7; }
+.modal input { width: 100%; padding: 10px 14px; border: 1.5px solid #e0e3ef; border-radius: 10px; font-size: .88rem; margin-bottom: 10px; font-family: monospace; }
+.modal input:focus { outline: none; border-color: #4f6ef7; }
+.modal-footer { display: flex; gap: 10px; margin-top: 8px; }
+.modal-footer .btn { margin: 0; }
+.skip-btn { background: #f5f5f5; color: #888; }
+
+@media (max-width: 768px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { border-right: none; border-bottom: 1px solid #e8eaf0; }
+  .stats { grid-template-columns: repeat(2,1fr); }
+}
+</style>
+</head>
+<body>
+
+<!-- Firebase Setup Modal -->
+<div class="modal-overlay" id="setupModal" style="display:none">
+  <div class="modal">
+    <h2>🔥 設定 Firebase 同步</h2>
+    <p>只需設定一次，之後所有裝置開啟此網頁都會自動同步資料。</p>
+
+    <div class="step"><div class="num">1</div><div>前往 <a href="https://console.firebase.google.com" target="_blank">console.firebase.google.com</a>，登入 Google 帳號後點「新增專案」，輸入任意名稱，關閉 Google Analytics，建立專案。</div></div>
+    <div class="step"><div class="num">2</div><div>進入專案後，點左側 <b>Build → Realtime Database → 建立資料庫</b>，選擇任意地區，安全性規則選「以測試模式啟動」。</div></div>
+    <div class="step"><div class="num">3</div><div>點左側齒輪圖示 → <b>專案設定</b>，往下捲到「您的應用程式」，點 &lt;/&gt; 網頁圖示，輸入任意暱稱後完成，複製 <b>firebaseConfig</b> 的內容貼到下方。</div></div>
+
+    <input id="cfg_apiKey"            placeholder="apiKey: &quot;AIzaSy...&quot;">
+    <input id="cfg_authDomain"        placeholder="authDomain: &quot;xxx.firebaseapp.com&quot;">
+    <input id="cfg_databaseURL"       placeholder="databaseURL: &quot;https://xxx-default-rtdb.firebaseio.com&quot;">
+    <input id="cfg_projectId"         placeholder="projectId: &quot;xxx&quot;">
+
+    <div class="modal-footer">
+      <button class="btn btn-primary" onclick="saveFirebaseConfig()">連線並儲存</button>
+      <button class="btn skip-btn" onclick="skipFirebase()">暫時跳過（本機模式）</button>
+    </div>
+  </div>
+</div>
+
+<div class="app">
+<!-- ===== SIDEBAR ===== -->
+<div class="sidebar">
+  <div class="logo">📈 股票收益追蹤
+    <span class="sync-badge sync-off" id="syncBadge">本機</span>
+  </div>
+  <div style="font-size:.75rem;color:#aaa;margin-bottom:16px" id="syncInfo"></div>
+
+  <div class="section-title">股票管理</div>
+  <div class="stock-bar">
+    <input id="newTicker" placeholder="輸入代號，如 2330" maxlength="20">
+    <button class="btn btn-primary" style="width:auto;padding:8px 14px" onclick="addStock()">新增</button>
+  </div>
+  <div class="stock-chips" id="stockChips"></div>
+
+  <div class="section-title">新增每日股價</div>
+  <div class="input-group"><label>日期</label><input type="date" id="priceDate"></div>
+  <div class="input-group"><label>收盤價</label><input type="number" id="priceValue" placeholder="0.00" step="0.01" min="0"></div>
+  <button class="btn btn-primary" onclick="addPrice()">新增股價</button>
+
+  <div class="section-title">新增交易</div>
+  <div class="input-group"><label>日期</label><input type="date" id="txnDate"></div>
+  <div class="row2">
+    <div class="input-group"><label>動作</label>
+      <select id="txnAction"><option value="buy">買入</option><option value="sell">賣出</option></select>
+    </div>
+    <div class="input-group"><label>股數</label><input type="number" id="txnShares" placeholder="1000" min="1"></div>
+  </div>
+  <div class="input-group"><label>成交價格</label><input type="number" id="txnPrice" placeholder="0.00" step="0.01" min="0"></div>
+  <button class="btn btn-primary" onclick="addTransaction()">新增交易</button>
+
+  <div class="section-title">交易記錄 <span id="txnCount" style="color:#4f6ef7;font-weight:700"></span></div>
+  <div class="txn-list" id="txnList"></div>
+
+  <div class="section-title">其他操作</div>
+  <button class="btn btn-secondary" onclick="document.getElementById('setupModal').style.display='flex'">⚙️ Firebase 設定</button>
+  <button class="btn btn-secondary" onclick="exportData()">💾 匯出 JSON</button>
+  <button class="btn btn-secondary" onclick="document.getElementById('importFile').click()">📂 匯入 JSON</button>
+  <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)">
+  <button class="btn btn-danger" onclick="clearAll()">🗑 清除所有資料</button>
+</div>
+
+<!-- ===== MAIN ===== -->
+<div class="main">
+  <div id="emptyState" class="empty">
+    <div class="icon">📊</div>
+    <p>請先在左側新增股票與股價資料</p>
+  </div>
+  <div id="reportArea" style="display:none">
+    <div class="page-title" id="reportTitle"></div>
+    <div class="page-sub" id="reportSub"></div>
+    <div class="stats" id="statsRow"></div>
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('price',this)">📈 股價走勢</button>
+      <button class="tab" onclick="switchTab('pnl',this)">💰 損益分析</button>
+      <button class="tab" onclick="switchTab('table',this)">📋 明細表格</button>
+    </div>
+    <div id="panel-price" class="panel active">
+      <div class="chart-card">
+        <div class="legend">
+          <span><span class="dot" style="background:#4f6ef7"></span>收盤價</span>
+          <span><span class="dot" style="background:#e84040"></span>買入</span>
+          <span><span class="dot" style="background:#2e9e5b"></span>賣出</span>
+        </div>
+        <canvas id="priceChart"></canvas>
+      </div>
+    </div>
+    <div id="panel-pnl" class="panel">
+      <div class="chart-card"><canvas id="pnlChart"></canvas></div>
+    </div>
+    <div id="panel-table" class="panel">
+      <div class="chart-card" style="padding:0;overflow:hidden">
+        <table><thead><tr>
+          <th>日期</th><th>收盤價</th><th>漲跌</th><th>持股</th>
+          <th>均成本</th><th>市值</th><th>當日未實現</th><th>已實現損益</th><th>日報酬率</th><th>交易</th>
+        </tr></thead><tbody id="tableBody"></tbody></table>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ─── State ────────────────────────────────────────────────────────────────────
+let state = { stocks: {}, activeTicker: null };
+let fbDB = null, fbRef = null, fbSet = null, fbOnValue = null;
+let priceChartInst = null, pnlChartInst = null;
+let _ignoreNextRemote = false;  // prevent echo after local write
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+window.addEventListener('firebase-ready', () => {
+  const { initializeApp, getDatabase, ref, set, onValue } = window._firebaseModules;
+  window._fb = { initializeApp, getDatabase, ref, set, onValue };
+});
+
+window.onload = () => {
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('priceDate').value = today;
+  document.getElementById('txnDate').value   = today;
+
+  const saved = localStorage.getItem('stockTrackerData');
+  if (saved) try { state = JSON.parse(saved); } catch(e) {}
+
+  const cfg = getSavedConfig();
+  if (cfg) {
+    connectFirebase(cfg);
+  } else {
+    // First visit: show modal
+    const skipped = localStorage.getItem('firebaseSkipped');
+    if (!skipped) document.getElementById('setupModal').style.display = 'flex';
+    renderAll();
+  }
+};
+
+// ─── Firebase ─────────────────────────────────────────────────────────────────
+function getSavedConfig() {
+  const s = localStorage.getItem('firebaseConfig');
+  if (!s) return null;
+  try { return JSON.parse(s); } catch(e) { return null; }
+}
+
+function saveFirebaseConfig() {
+  const apiKey      = document.getElementById('cfg_apiKey').value.trim();
+  const authDomain  = document.getElementById('cfg_authDomain').value.trim();
+  const databaseURL = document.getElementById('cfg_databaseURL').value.trim();
+  const projectId   = document.getElementById('cfg_projectId').value.trim();
+
+  // Accept pasted full config block or just the value
+  const extract = (s, key) => {
+    const m = s.match(new RegExp(`"${key}"\\s*:\\s*"([^"]+)"`));
+    return m ? m[1] : s.replace(/[",]/g,'').trim();
+  };
+
+  const cfg = {
+    apiKey:      extract(apiKey,      'apiKey')      || apiKey,
+    authDomain:  extract(authDomain,  'authDomain')  || authDomain,
+    databaseURL: extract(databaseURL, 'databaseURL') || databaseURL,
+    projectId:   extract(projectId,   'projectId')   || projectId,
+  };
+
+  if (!cfg.apiKey || !cfg.databaseURL) { toast('請至少填入 apiKey 與 databaseURL'); return; }
+
+  localStorage.setItem('firebaseConfig', JSON.stringify(cfg));
+  localStorage.removeItem('firebaseSkipped');
+  document.getElementById('setupModal').style.display = 'none';
+  connectFirebase(cfg);
+  toast('Firebase 已連線！');
+}
+
+function connectFirebase(cfg) {
+  try {
+    const { initializeApp, getDatabase, ref, set, onValue } = window._fb;
+    const app = initializeApp(cfg);
+    fbDB = getDatabase(app);
+    fbRef = ref(fbDB, 'stockData');
+    fbSet = set;
+    fbOnValue = onValue;
+
+    // Listen for remote changes
+    fbOnValue(fbRef, (snapshot) => {
+      if (_ignoreNextRemote) { _ignoreNextRemote = false; return; }
+      const data = snapshot.val();
+      if (data) {
+        state = data;
+        localStorage.setItem('stockTrackerData', JSON.stringify(state));
+        renderAll();
+        toast('資料已從雲端同步');
+      }
+    });
+
+    document.getElementById('syncBadge').textContent = '雲端同步';
+    document.getElementById('syncBadge').className = 'sync-badge sync-on';
+    document.getElementById('syncInfo').textContent = `已連線：${cfg.projectId}`;
+    renderAll();
+  } catch(e) {
+    toast('Firebase 連線失敗：' + e.message);
+    renderAll();
+  }
+}
+
+function skipFirebase() {
+  localStorage.setItem('firebaseSkipped', '1');
+  document.getElementById('setupModal').style.display = 'none';
+  renderAll();
+}
+
+function saveData() {
+  localStorage.setItem('stockTrackerData', JSON.stringify(state));
+  if (fbDB && fbRef && fbSet) {
+    _ignoreNextRemote = true;
+    fbSet(fbRef, state).catch(e => toast('雲端儲存失敗：' + e.message));
+  }
+}
+
+// ─── Stock ─────────────────────────────────────────────────────────────────────
+function addStock() {
+  const val = document.getElementById('newTicker').value.trim().toUpperCase();
+  if (!val) { toast('請輸入股票代號'); return; }
+  if (!state.stocks[val]) state.stocks[val] = { prices: {}, transactions: [] };
+  state.activeTicker = val;
+  document.getElementById('newTicker').value = '';
+  saveData(); renderAll(); toast(`已選擇 ${val}`);
+}
+
+function setActive(t) { state.activeTicker = t; saveData(); renderAll(); }
+
+function deleteStock(t) {
+  if (!confirm(`確定刪除 ${t} 的所有資料？`)) return;
+  delete state.stocks[t];
+  state.activeTicker = Object.keys(state.stocks)[0] || null;
+  saveData(); renderAll();
+}
+
+// ─── Price ────────────────────────────────────────────────────────────────────
+function addPrice() {
+  const t = state.activeTicker;
+  if (!t) { toast('請先選擇股票'); return; }
+  const d = document.getElementById('priceDate').value;
+  const p = parseFloat(document.getElementById('priceValue').value);
+  if (!d) { toast('請輸入日期'); return; }
+  if (isNaN(p) || p <= 0) { toast('請輸入有效股價'); return; }
+  state.stocks[t].prices[d] = p;
+  saveData(); renderAll(); toast(`${t} ${d} $${p} 已儲存`);
+}
+
+// ─── Transaction ──────────────────────────────────────────────────────────────
+function addTransaction() {
+  const t = state.activeTicker;
+  if (!t) { toast('請先選擇股票'); return; }
+  const d  = document.getElementById('txnDate').value;
+  const ac = document.getElementById('txnAction').value;
+  const sh = parseFloat(document.getElementById('txnShares').value);
+  const pr = parseFloat(document.getElementById('txnPrice').value);
+  if (!d) { toast('請輸入日期'); return; }
+  if (isNaN(sh) || sh <= 0) { toast('請輸入有效股數'); return; }
+  if (isNaN(pr) || pr <= 0) { toast('請輸入有效價格'); return; }
+  state.stocks[t].transactions.push({ date: d, action: ac, shares: sh, price: pr });
+  saveData(); renderAll(); toast(`已新增 ${ac === 'buy' ? '買入' : '賣出'} ${sh} 股`);
+}
+
+function deleteTransaction(t, idx) {
+  state.stocks[t].transactions.splice(idx, 1);
+  saveData(); renderAll();
+}
+
+// ─── Compute ──────────────────────────────────────────────────────────────────
+function compute(ticker) {
+  const stock = state.stocks[ticker];
+  const sortedDates = Object.keys(stock.prices).sort();
+  if (!sortedDates.length) return [];
+  let shares = 0, avgCost = 0, cumRealized = 0;
+  return sortedDates.map((date, i) => {
+    const price = stock.prices[date];
+    const prev  = i > 0 ? { price: stock.prices[sortedDates[i-1]], shares } : { price, shares: 0 };
+    const unrealizedPnl = prev.shares * (price - prev.price);
+
+    const dayTxns = (stock.transactions || []).filter(t => t.date === date)
+      .sort((a,b) => a.action === 'sell' ? -1 : 1);
+    let realizedToday = 0;
+    for (const t of dayTxns) {
+      if (t.action === 'buy') {
+        const totalCost = shares * avgCost + t.shares * t.price;
+        shares += t.shares;
+        avgCost = shares > 0 ? totalCost / shares : 0;
+      } else {
+        realizedToday += t.shares * (t.price - avgCost);
+        shares = Math.max(0, shares - t.shares);
+        if (shares === 0) avgCost = 0;
+      }
+    }
+    cumRealized += realizedToday;
+    const marketValue = shares * price;
+    const prevVal = i > 0 ? prev.shares * prev.price : null;
+    return {
+      date, price,
+      priceChange: price - prev.price,
+      priceChangePct: prev.price > 0 ? (price - prev.price) / prev.price * 100 : 0,
+      sharesAfter: shares, avgCost, marketValue,
+      unrealizedPnl, realizedToday, cumRealized,
+      dailyReturnPct: prevVal && prevVal > 0 ? (marketValue - prevVal) / prevVal * 100 : null,
+      transactions: dayTxns,
+    };
+  });
+}
+
+// ─── Render ───────────────────────────────────────────────────────────────────
+function renderAll() { renderSidebar(); renderReport(); }
+
+function renderSidebar() {
+  document.getElementById('stockChips').innerHTML =
+    Object.keys(state.stocks || {}).map(t =>
+      `<div class="chip ${t===state.activeTicker?'active':''}" onclick="setActive('${t}')">
+        ${t}<span class="del" onclick="event.stopPropagation();deleteStock('${t}')">✕</span>
+      </div>`
+    ).join('');
+
+  const list  = document.getElementById('txnList');
+  const count = document.getElementById('txnCount');
+  if (!state.activeTicker || !state.stocks[state.activeTicker]) { list.innerHTML=''; count.textContent=''; return; }
+  const txns = state.stocks[state.activeTicker].transactions || [];
+  count.textContent = txns.length ? `(${txns.length})` : '';
+  list.innerHTML = txns.slice().reverse().map((t, ri) => {
+    const idx = txns.length - 1 - ri;
+    return `<div class="txn-item">
+      <div><span class="tag tag-${t.action}">${t.action==='buy'?'買':'賣'}</span>
+        <b>${t.date}</b> <span style="color:#888">${t.shares}股 @${t.price}</span></div>
+      <span class="del-btn" onclick="deleteTransaction('${state.activeTicker}',${idx})">✕</span>
+    </div>`;
+  }).join('') || '<div style="color:#bbb;font-size:.82rem;padding:8px">尚無交易記錄</div>';
+}
+
+function renderReport() {
+  const ticker = state.activeTicker;
+  const empty  = document.getElementById('emptyState');
+  const report = document.getElementById('reportArea');
+  if (!ticker || !state.stocks?.[ticker] || !Object.keys(state.stocks[ticker].prices||{}).length) {
+    empty.style.display='block'; report.style.display='none'; return;
+  }
+  empty.style.display='none'; report.style.display='block';
+
+  const records = compute(ticker);
+  const prices  = records.map(r => r.price);
+  const dates   = records.map(r => r.date.slice(5));
+  const first = records[0], last = records[records.length-1];
+  const maxP = Math.max(...prices), minP = Math.min(...prices);
+  const periodRet = (last.price - first.price) / first.price * 100;
+
+  document.getElementById('reportTitle').textContent = ticker;
+  document.getElementById('reportSub').textContent   = `${first.date} ～ ${last.date}　共 ${records.length} 個交易日`;
+
+  let runUnreal = 0;
+  const cumUnrealArr = records.map(r => { runUnreal += r.unrealizedPnl; return +runUnreal.toFixed(2); });
+  const totalPnl = cumUnrealArr[cumUnrealArr.length-1] + last.cumRealized;
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stat-card"><label>最高價</label><div class="val neutral">$${maxP.toFixed(2)}</div></div>
+    <div class="stat-card"><label>最低價</label><div class="val neutral">$${minP.toFixed(2)}</div></div>
+    <div class="stat-card"><label>期間漲跌</label><div class="val ${periodRet>=0?'pos':'neg'}">${periodRet>=0?'+':''}${periodRet.toFixed(2)}%</div></div>
+    <div class="stat-card"><label>累計損益</label><div class="val ${totalPnl>=0?'pos':'neg'}">$${totalPnl.toFixed(2)}</div></div>
+  `;
+
+  const buyPts  = dates.map((_,i) => { const t=records[i].transactions.find(t=>t.action==='buy');  return t?t.price:null; });
+  const sellPts = dates.map((_,i) => { const t=records[i].transactions.find(t=>t.action==='sell'); return t?t.price:null; });
+
+  if (priceChartInst) priceChartInst.destroy();
+  priceChartInst = new Chart(document.getElementById('priceChart'), {
+    type: 'line',
+    data: { labels: dates, datasets: [
+      { label:'收盤價', data:prices, borderColor:'#4f6ef7', backgroundColor:'rgba(79,110,247,.08)', borderWidth:2.5, pointRadius:4, tension:0.35, fill:true, order:3 },
+      { label:'買入',  data:buyPts,  borderColor:'#e84040', backgroundColor:'#e84040', pointRadius:9, pointStyle:'triangle', showLine:false, order:1 },
+      { label:'賣出',  data:sellPts, borderColor:'#2e9e5b', backgroundColor:'#2e9e5b', pointRadius:9, pointStyle:'triangle', rotation:180, showLine:false, order:2 },
+    ]},
+    options: { responsive:true, plugins:{legend:{display:false}},
+      scales:{ y:{grid:{color:'#f0f0f0'},ticks:{callback:v=>'$'+v}}, x:{grid:{display:false}} } }
+  });
+
+  const cumRealArr = records.map(r => +r.cumRealized.toFixed(2));
+  const totalArr   = cumUnrealArr.map((u,i) => +(u+cumRealArr[i]).toFixed(2));
+
+  if (pnlChartInst) pnlChartInst.destroy();
+  pnlChartInst = new Chart(document.getElementById('pnlChart'), {
+    type: 'bar',
+    data: { labels: dates, datasets: [
+      { label:'累計未實現損益', data:cumUnrealArr, backgroundColor:cumUnrealArr.map(v=>v>=0?'rgba(232,64,64,.65)':'rgba(46,158,91,.65)'), order:2 },
+      { label:'累計已實現損益', data:cumRealArr,   backgroundColor:'rgba(79,110,247,.5)', order:2 },
+      { label:'總損益', data:totalArr, type:'line', borderColor:'#ff8c00', backgroundColor:'transparent', borderWidth:2.5, pointRadius:4, tension:0.3, order:1 },
+    ]},
+    options: { responsive:true, plugins:{legend:{position:'top'}},
+      scales:{ y:{grid:{color:'#f0f0f0'},ticks:{callback:v=>'$'+v}}, x:{grid:{display:false}} } }
+  });
+
+  document.getElementById('tableBody').innerHTML = records.map(r => {
+    const pc = r.priceChange >= 0 ? 'pos' : 'neg';
+    const txnHtml = r.transactions.map(t =>
+      `<span class="tag tag-${t.action}">${t.action==='buy'?'買':'賣'} ${t.shares}股 @${t.price}</span>`
+    ).join(' ') || '<span style="color:#ccc">-</span>';
+    return `<tr>
+      <td style="font-weight:600">${r.date}</td>
+      <td style="font-weight:700">$${r.price.toFixed(2)}</td>
+      <td><span class="${pc}">${r.priceChange>=0?'+':''}${r.priceChange.toFixed(2)} (${r.priceChangePct>=0?'+':''}${r.priceChangePct.toFixed(2)}%)</span></td>
+      <td>${r.sharesAfter>0?r.sharesAfter.toLocaleString()+' 股':'<span style="color:#ccc">-</span>'}</td>
+      <td>${r.avgCost>0?'$'+r.avgCost.toFixed(2):'<span style="color:#ccc">-</span>'}</td>
+      <td>${r.marketValue>0?'$'+r.marketValue.toLocaleString('zh-TW',{minimumFractionDigits:2}):'<span style="color:#ccc">-</span>'}</td>
+      <td><span class="${r.unrealizedPnl>=0?'pos':'neg'}">${r.unrealizedPnl>=0?'+':''}${r.unrealizedPnl.toFixed(2)}</span></td>
+      <td>${r.realizedToday!==0?`<span class="${r.realizedToday>=0?'pos':'neg'}">${r.realizedToday>=0?'+':''}${r.realizedToday.toFixed(2)}</span>`:'<span style="color:#ccc">-</span>'}</td>
+      <td>${r.dailyReturnPct!==null?`<span class="${r.dailyReturnPct>=0?'pos':'neg'}">${r.dailyReturnPct>=0?'+':''}${r.dailyReturnPct.toFixed(2)}%</span>`:'<span style="color:#ccc">-</span>'}</td>
+      <td>${txnHtml}</td>
+    </tr>`;
+  }).join('');
+}
+
+function switchTab(name, btn) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('panel-'+name).classList.add('active');
+  btn.classList.add('active');
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(state,null,2)], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'stock_data.json'; a.click(); toast('已匯出');
+}
+
+function importData(e) {
+  const file = e.target.files[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try { state = JSON.parse(ev.target.result); saveData(); renderAll(); toast('匯入成功'); }
+    catch { toast('匯入失敗：格式錯誤'); }
+  };
+  reader.readAsText(file); e.target.value='';
+}
+
+function clearAll() {
+  if (!confirm('確定清除所有資料？')) return;
+  state = { stocks:{}, activeTicker:null };
+  saveData(); renderAll(); toast('已清除');
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2500);
+}
+
+document.getElementById('newTicker').addEventListener('keydown', e => e.key==='Enter' && addStock());
+document.getElementById('priceValue').addEventListener('keydown', e => e.key==='Enter' && addPrice());
+document.getElementById('txnPrice').addEventListener('keydown', e => e.key==='Enter' && addTransaction());
+</script>
+</body>
+</html>
