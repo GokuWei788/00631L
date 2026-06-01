@@ -484,13 +484,36 @@ function renderReport() {
 
   let runUnreal = 0;
   const cumUnrealArr = records.map(r => { runUnreal += r.unrealizedPnl; return +runUnreal.toFixed(2); });
-  const totalPnl = cumUnrealArr[cumUnrealArr.length-1] + last.cumRealized;
+
+  // 持倉損益 = (現價 - 均成本) × 持有股數 + 已實現損益
+  const holdingPnl   = last.sharesAfter > 0 ? (last.price - last.avgCost) * last.sharesAfter : 0;
+  const totalPnl     = holdingPnl + last.cumRealized;
+  const totalCost    = last.sharesAfter > 0 ? last.avgCost * last.sharesAfter : 0;
+  const holdingRetPct = totalCost > 0 ? holdingPnl / totalCost * 100 : null;
 
   document.getElementById('statsRow').innerHTML = `
     <div class="stat-card"><label>最高價</label><div class="val neutral">$${maxP.toFixed(2)}</div></div>
     <div class="stat-card"><label>最低價</label><div class="val neutral">$${minP.toFixed(2)}</div></div>
     <div class="stat-card"><label>期間漲跌</label><div class="val ${periodRet>=0?'pos':'neg'}">${periodRet>=0?'+':''}${periodRet.toFixed(2)}%</div></div>
-    <div class="stat-card"><label>累計損益</label><div class="val ${totalPnl>=0?'pos':'neg'}">$${totalPnl.toFixed(2)}</div></div>
+    <div class="stat-card">
+      <label>持倉未實現損益</label>
+      <div class="val ${holdingPnl>=0?'pos':'neg'}">$${holdingPnl.toFixed(2)}</div>
+      ${holdingRetPct!==null?`<div style="font-size:.8rem;color:#aaa;margin-top:2px">${holdingRetPct>=0?'+':''}${holdingRetPct.toFixed(2)}% 報酬率</div>`:''}
+    </div>
+    <div class="stat-card">
+      <label>已實現損益</label>
+      <div class="val ${last.cumRealized>=0?'pos':'neg'}">$${last.cumRealized.toFixed(2)}</div>
+    </div>
+    <div class="stat-card">
+      <label>總損益（含持倉）</label>
+      <div class="val ${totalPnl>=0?'pos':'neg'}">$${totalPnl.toFixed(2)}</div>
+    </div>
+    <div class="stat-card">
+      <label>均成本 / 現價</label>
+      <div class="val neutral" style="font-size:1rem">
+        ${last.sharesAfter>0?`$${last.avgCost.toFixed(2)} → $${last.price.toFixed(2)}`:'已出清'}
+      </div>
+    </div>
   `;
 
   const buyPts  = dates.map((_,i) => { const t=records[i].transactions.find(t=>t.action==='buy');  return t?t.price:null; });
