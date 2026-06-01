@@ -224,6 +224,23 @@ let fbDB = null, fbRef = null, fbSet = null, fbOnValue = null;
 let priceChartInst = null, pnlChartInst = null;
 let _ignoreNextRemote = false;  // prevent echo after local write
 
+// ─── Normalize (Firebase converts arrays to objects) ─────────────────────────
+function normalizeState(data) {
+  if (!data || typeof data !== 'object') return { stocks: {}, activeTicker: null };
+  const stocks = data.stocks || {};
+  for (const ticker of Object.keys(stocks)) {
+    const s = stocks[ticker];
+    // Convert transactions object back to array
+    if (s.transactions && !Array.isArray(s.transactions)) {
+      s.transactions = Object.values(s.transactions);
+    } else if (!s.transactions) {
+      s.transactions = [];
+    }
+    if (!s.prices) s.prices = {};
+  }
+  return { stocks, activeTicker: data.activeTicker || null };
+}
+
 // ─── Init ─────────────────────────────────────────────────────────────────────
 window.addEventListener('firebase-ready', () => {
   const { initializeApp, getDatabase, ref, set, onValue } = window._firebaseModules;
@@ -236,7 +253,7 @@ window.onload = () => {
   document.getElementById('txnDate').value   = today;
 
   const saved = localStorage.getItem('stockTrackerData');
-  if (saved) try { state = JSON.parse(saved); } catch(e) {}
+  if (saved) try { state = normalizeState(JSON.parse(saved)); } catch(e) {}
 
   const cfg = getSavedConfig();
   if (cfg) {
@@ -298,7 +315,7 @@ function connectFirebase(cfg) {
       if (_ignoreNextRemote) { _ignoreNextRemote = false; return; }
       const data = snapshot.val();
       if (data) {
-        state = data;
+        state = normalizeState(data);
         localStorage.setItem('stockTrackerData', JSON.stringify(state));
         renderAll();
         toast('資料已從雲端同步');
